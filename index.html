@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="My Coloring Book">
+<title>My Coloring Book</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; }
+  body {
+    font-family: "Comic Sans MS", "Chalkboard SE", "Arial Rounded MT Bold", sans-serif;
+    background: linear-gradient(160deg, #fef6e4 0%, #e8f4fd 100%);
+    display: flex; flex-direction: column;
+    touch-action: manipulation;
+  }
+  header {
+    text-align: center; padding: 10px 12px 4px;
+  }
+  header h1 {
+    margin: 0; font-size: 26px; color: #6c5ce7;
+  }
+  #pageLabel {
+    font-size: 18px; color: #e17055; font-weight: bold; margin-top: 2px;
+  }
+  #artWrap {
+    flex: 1; display: flex; align-items: center; justify-content: center;
+    padding: 4px 12px; min-height: 0;
+  }
+  #card {
+    background: #fff; border-radius: 24px; box-shadow: 0 6px 20px rgba(0,0,0,.12);
+    width: min(92vw, 60vh); height: min(92vw, 60vh);
+    display: flex; align-items: center; justify-content: center;
+  }
+  svg { width: 100%; height: 100%; display: block; }
+  .region { cursor: pointer; transition: fill .15s; }
+  .region:active { opacity: .8; }
+  #controls { padding: 6px 12px calc(10px + env(safe-area-inset-bottom)); }
+  #palette {
+    display: grid; grid-template-columns: repeat(6, 1fr);
+    gap: 10px; max-width: 520px; margin: 0 auto 10px;
+  }
+  .swatch {
+    aspect-ratio: 1; border-radius: 50%; border: 4px solid #fff;
+    box-shadow: 0 3px 8px rgba(0,0,0,.18); cursor: pointer;
+    font-size: 22px; display: flex; align-items: center; justify-content: center;
+    background: #fff; transition: transform .1s;
+  }
+  .swatch:active { transform: scale(.9); }
+  .swatch.selected { border-color: #2d3436; transform: scale(1.12); }
+  #navRow {
+    display: flex; gap: 10px; justify-content: center; max-width: 520px; margin: 0 auto;
+  }
+  .bigBtn {
+    flex: 1; font-family: inherit; font-size: 20px; font-weight: bold;
+    padding: 16px 6px; border: none; border-radius: 20px; cursor: pointer;
+    color: #fff; box-shadow: 0 4px 0 rgba(0,0,0,.2);
+    min-height: 64px;
+  }
+  .bigBtn:active { transform: translateY(3px); box-shadow: 0 1px 0 rgba(0,0,0,.2); }
+  #prevBtn { background: #0984e3; }
+  #nextBtn { background: #00b894; }
+  #resetBtn { background: #fdcb6e; color: #6d4c00; flex: .8; }
+  #saveBtn  { background: #e84393; flex: .8; }
+  #dots { text-align: center; margin-top: 8px; line-height: 26px; }
+  .dot {
+    display: inline-block; width: 16px; height: 16px; border-radius: 50%;
+    background: #dfe6e9; margin: 0 4px; cursor: pointer; border: none; padding: 0;
+  }
+  .dot.active { background: #6c5ce7; transform: scale(1.3); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🖍️ My Coloring Book</h1>
+  <div id="pageLabel"></div>
+</header>
+
+<div id="artWrap"><div id="card"><svg id="art" viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg"></svg></div></div>
+
+<div id="controls">
+  <div id="palette"></div>
+  <div id="navRow">
+    <button class="bigBtn" id="prevBtn">⬅️ Back</button>
+    <button class="bigBtn" id="resetBtn">🗑️ Clear</button>
+    <button class="bigBtn" id="saveBtn">📷 Save</button>
+    <button class="bigBtn" id="nextBtn">Next ➡️</button>
+  </div>
+  <div id="dots"></div>
+</div>
+
+<script>
+const S = 'fill="#fff" stroke="#2d3436" stroke-width="4" class="region"';
+const N = 'fill="none" stroke="#2d3436" stroke-width="4" stroke-linecap="round"'; // non-fillable lines
+
+const PAGES = [
+  { name: "Twinkling Star", shapes: [
+    `<polygon points="200,30 244,139 362,148 271,223 300,338 200,275 100,338 129,223 38,148 156,139" ${S}/>`,
+    `<circle cx="55" cy="55" r="28" ${S}/>`,
+    `<circle cx="345" cy="75" r="22" ${S}/>`,
+    `<circle cx="340" cy="340" r="26" ${S}/>`,
+    `<circle cx="55" cy="345" r="18" ${S}/>`
+  ]},
+  { name: "Kitty", shapes: [
+    `<polygon points="95,150 125,40 180,115" ${S}/>`,
+    `<polygon points="305,150 275,40 220,115" ${S}/>`,
+    `<circle cx="200" cy="215" r="130" ${S}/>`,
+    `<circle cx="155" cy="195" r="18" ${S}/>`,
+    `<circle cx="245" cy="195" r="18" ${S}/>`,
+    `<polygon points="185,245 215,245 200,268" ${S}/>`,
+    `<circle cx="115" cy="255" r="20" ${S}/>`,
+    `<circle cx="285" cy="255" r="20" ${S}/>`,
+    `<path d="M60,230 L15,220 M60,250 L15,255 M340,230 L385,220 M340,250 L385,255" ${N}/>`
+  ]},
+  { name: "Happy House", shapes: [
+    `<rect x="100" y="220" width="200" height="140" rx="6" ${S}/>`,
+    `<polygon points="70,220 200,95 330,220" ${S}/>`,
+    `<rect x="175" y="285" width="50" height="75" ${S}/>`,
+    `<rect x="120" y="245" width="45" height="45" ${S}/>`,
+    `<rect x="235" y="245" width="45" height="45" ${S}/>`,
+    `<circle cx="345" cy="55" r="32" ${S}/>`,
+    `<ellipse cx="80" cy="80" rx="45" ry="22" ${S}/>`,
+    `<rect x="40" y="360" width="320" height="14" ${S}/>`
+  ]},
+  { name: "Sunny Flower", shapes: [
+    `<rect x="192" y="200" width="16" height="165" ${S}/>`,
+    `<ellipse cx="145" cy="295" rx="42" ry="20" transform="rotate(-30 145 295)" ${S}/>`,
+    `<ellipse cx="255" cy="315" rx="42" ry="20" transform="rotate(30 255 315)" ${S}/>`,
+    `<circle cx="270" cy="160" r="45" ${S}/>`,
+    `<circle cx="235" cy="221" r="45" ${S}/>`,
+    `<circle cx="165" cy="221" r="45" ${S}/>`,
+    `<circle cx="130" cy="160" r="45" ${S}/>`,
+    `<circle cx="165" cy="99" r="45" ${S}/>`,
+    `<circle cx="235" cy="99" r="45" ${S}/>`,
+    `<circle cx="200" cy="160" r="40" ${S}/>`
+  ]},
+  { name: "Friendly Fish", shapes: [
+    `<ellipse cx="190" cy="215" rx="110" ry="70" ${S}/>`,
+    `<polygon points="290,215 370,150 370,280" ${S}/>`,
+    `<polygon points="160,150 200,85 245,150" ${S}/>`,
+    `<ellipse cx="195" cy="290" rx="30" ry="16" transform="rotate(20 195 290)" ${S}/>`,
+    `<circle cx="135" cy="195" r="16" ${S}/>`,
+    `<circle cx="60" cy="110" r="14" ${S}/>`,
+    `<circle cx="90" cy="60" r="10" ${S}/>`,
+    `<path d="M30,370 Q70,340 110,370 T190,370 T270,370 T350,370" ${N}/>`
+  ]},
+  { name: "Butterfly", shapes: [
+    `<ellipse cx="125" cy="140" rx="68" ry="48" transform="rotate(-20 125 140)" ${S}/>`,
+    `<ellipse cx="275" cy="140" rx="68" ry="48" transform="rotate(20 275 140)" ${S}/>`,
+    `<ellipse cx="135" cy="255" rx="55" ry="42" transform="rotate(15 135 255)" ${S}/>`,
+    `<ellipse cx="265" cy="255" rx="55" ry="42" transform="rotate(-15 265 255)" ${S}/>`,
+    `<ellipse cx="200" cy="205" rx="24" ry="75" ${S}/>`,
+    `<circle cx="200" cy="115" r="28" ${S}/>`,
+    `<path d="M188,92 Q170,55 150,45 M212,92 Q230,55 250,45" ${N}/>`,
+    `<circle cx="115" cy="130" r="14" ${S}/>`,
+    `<circle cx="285" cy="130" r="14" ${S}/>`
+  ]},
+  { name: "Chugga Car", shapes: [
+    `<polygon points="115,220 150,155 250,155 285,220" ${S}/>`,
+    `<rect x="60" y="220" width="280" height="80" rx="20" ${S}/>`,
+    `<rect x="160" y="165" width="40" height="48" ${S}/>`,
+    `<rect x="215" y="165" width="40" height="48" ${S}/>`,
+    `<circle cx="120" cy="305" r="36" ${S}/>`,
+    `<circle cx="280" cy="305" r="36" ${S}/>`,
+    `<circle cx="120" cy="305" r="12" ${S}/>`,
+    `<circle cx="280" cy="305" r="12" ${S}/>`,
+    `<circle cx="335" cy="240" r="11" ${S}/>`,
+    `<rect x="20" y="352" width="360" height="14" ${S}/>`
+  ]},
+  { name: "Apple Tree", shapes: [
+    `<rect x="180" y="240" width="40" height="125" ${S}/>`,
+    `<circle cx="130" cy="215" r="62" ${S}/>`,
+    `<circle cx="270" cy="215" r="62" ${S}/>`,
+    `<circle cx="200" cy="150" r="90" ${S}/>`,
+    `<circle cx="170" cy="125" r="15" ${S}/>`,
+    `<circle cx="245" cy="155" r="15" ${S}/>`,
+    `<circle cx="140" cy="205" r="15" ${S}/>`,
+    `<circle cx="260" cy="230" r="15" ${S}/>`,
+    `<circle cx="60" cy="60" r="30" ${S}/>`
+  ]},
+  { name: "Singin' Bird", shapes: [
+    `<rect x="55" y="315" width="290" height="22" rx="8" ${S}/>`,
+    `<circle cx="205" cy="225" r="80" ${S}/>`,
+    `<circle cx="265" cy="145" r="48" ${S}/>`,
+    `<polygon points="305,138 355,152 305,168" ${S}/>`,
+    `<circle cx="278" cy="135" r="10" ${S}/>`,
+    `<ellipse cx="180" cy="225" rx="48" ry="30" transform="rotate(-15 180 225)" ${S}/>`,
+    `<polygon points="130,215 60,185 75,250" ${S}/>`,
+    `<path d="M185,295 L180,315 M225,295 L230,315" ${N}/>`,
+    `<path d="M330,60 Q340,40 355,55 M355,55 Q370,35 380,55" ${N}/>`
+  ]},
+  { name: "Zoom Rocket", shapes: [
+    `<path d="M200,35 C255,115 255,220 242,285 L158,285 C145,220 145,115 200,35 Z" ${S}/>`,
+    `<circle cx="200" cy="155" r="32" ${S}/>`,
+    `<polygon points="152,220 95,305 158,285" ${S}/>`,
+    `<polygon points="248,220 305,305 242,285" ${S}/>`,
+    `<polygon points="165,290 200,368 235,290" ${S}/>`,
+    `<circle cx="60" cy="70" r="22" ${S}/>`,
+    `<circle cx="340" cy="90" r="18" ${S}/>`,
+    `<circle cx="330" cy="340" r="24" ${S}/>`,
+    `<circle cx="55" cy="330" r="16" ${S}/>`
+  ]},
+  { name: "Dino Friend", shapes: [
+    `<polygon points="95,255 15,205 30,305" ${S}/>`,
+    `<rect x="115" y="300" width="34" height="70" rx="8" ${S}/>`,
+    `<rect x="215" y="300" width="34" height="70" rx="8" ${S}/>`,
+    `<ellipse cx="185" cy="265" rx="100" ry="62" ${S}/>`,
+    `<path d="M235,235 C285,210 300,160 295,105 L255,112 C258,165 245,205 205,238 Z" ${S}/>`,
+    `<ellipse cx="290" cy="92" rx="48" ry="30" ${S}/>`,
+    `<circle cx="300" cy="85" r="8" ${S}/>`,
+    `<polygon points="115,220 132,188 149,220" ${S}/>`,
+    `<polygon points="162,208 179,176 196,208" ${S}/>`,
+    `<polygon points="209,212 226,182 243,212" ${S}/>`,
+    `<rect x="30" y="362" width="340" height="14" ${S}/>`
+  ]},
+  { name: "Happy Octopus", shapes: [
+    `<rect x="110" y="235" width="26" height="120" rx="13" ${S}/>`,
+    `<rect x="152" y="248" width="26" height="128" rx="13" ${S}/>`,
+    `<rect x="194" y="248" width="26" height="128" rx="13" ${S}/>`,
+    `<rect x="236" y="248" width="26" height="128" rx="13" ${S}/>`,
+    `<rect x="278" y="235" width="26" height="120" rx="13" ${S}/>`,
+    `<circle cx="200" cy="150" r="75" ${S}/>`,
+    `<circle cx="172" cy="140" r="15" ${S}/>`,
+    `<circle cx="228" cy="140" r="15" ${S}/>`,
+    `<path d="M178,182 Q200,198 222,182" ${N}/>`,
+    `<circle cx="330" cy="60" r="16" ${S}/>`,
+    `<circle cx="352" cy="105" r="10" ${S}/>`
+  ]},
+  { name: "Ice Cream", shapes: [
+    `<polygon points="152,225 248,225 200,378" ${S}/>`,
+    `<circle cx="200" cy="190" r="55" ${S}/>`,
+    `<circle cx="200" cy="115" r="48" ${S}/>`,
+    `<circle cx="200" cy="50" r="15" ${S}/>`,
+    `<circle cx="152" cy="105" r="7" ${S}/>`,
+    `<circle cx="248" cy="120" r="7" ${S}/>`,
+    `<circle cx="160" cy="200" r="7" ${S}/>`,
+    `<circle cx="245" cy="195" r="7" ${S}/>`,
+    `<path d="M165,255 L235,255 M175,290 L225,290 M185,325 L215,325" ${N}/>`
+  ]},
+  { name: "Choo-Choo Train", shapes: [
+    `<rect x="20" y="345" width="360" height="14" ${S}/>`,
+    `<rect x="55" y="215" width="230" height="85" rx="10" ${S}/>`,
+    `<rect x="250" y="150" width="95" height="150" rx="8" ${S}/>`,
+    `<polygon points="85,215 95,160 135,160 145,215" ${S}/>`,
+    `<circle cx="295" cy="195" r="20" ${S}/>`,
+    `<circle cx="110" cy="318" r="32" ${S}/>`,
+    `<circle cx="190" cy="318" r="32" ${S}/>`,
+    `<circle cx="295" cy="318" r="32" ${S}/>`,
+    `<circle cx="110" cy="110" r="18" ${S}/>`,
+    `<circle cx="152" cy="72" r="24" ${S}/>`,
+    `<circle cx="202" cy="42" r="18" ${S}/>`
+  ]},
+  { name: "Sailboat", shapes: [
+    `<path d="M20,372 Q60,346 100,372 T180,372 T260,372 T340,372" ${N}/>`,
+    `<polygon points="75,300 325,300 280,362 120,362" ${S}/>`,
+    `<rect x="196" y="95" width="8" height="205" ${S}/>`,
+    `<polygon points="210,108 210,290 335,290" ${S}/>`,
+    `<polygon points="190,140 190,290 85,290" ${S}/>`,
+    `<polygon points="204,95 204,62 245,78" ${S}/>`,
+    `<circle cx="60" cy="60" r="30" ${S}/>`,
+    `<ellipse cx="330" cy="55" rx="42" ry="18" ${S}/>`
+  ]},
+  { name: "Robby Robot", shapes: [
+    `<rect x="196" y="32" width="8" height="45" ${S}/>`,
+    `<circle cx="200" cy="25" r="12" ${S}/>`,
+    `<rect x="145" y="75" width="110" height="85" rx="12" ${S}/>`,
+    `<circle cx="175" cy="112" r="13" ${S}/>`,
+    `<circle cx="225" cy="112" r="13" ${S}/>`,
+    `<rect x="175" y="135" width="50" height="12" rx="6" ${S}/>`,
+    `<rect x="125" y="170" width="150" height="125" rx="12" ${S}/>`,
+    `<circle cx="200" cy="232" r="32" ${S}/>`,
+    `<rect x="70" y="185" width="50" height="26" rx="10" ${S}/>`,
+    `<rect x="280" y="185" width="50" height="26" rx="10" ${S}/>`,
+    `<rect x="150" y="300" width="32" height="58" rx="8" ${S}/>`,
+    `<rect x="218" y="300" width="32" height="58" rx="8" ${S}/>`,
+    `<rect x="135" y="360" width="62" height="16" rx="6" ${S}/>`,
+    `<rect x="203" y="360" width="62" height="16" rx="6" ${S}/>`
+  ]},
+  { name: "Pumpkin Patch", shapes: [
+    `<rect x="30" y="348" width="340" height="14" ${S}/>`,
+    `<ellipse cx="135" cy="255" rx="58" ry="82" ${S}/>`,
+    `<ellipse cx="265" cy="255" rx="58" ry="82" ${S}/>`,
+    `<ellipse cx="200" cy="255" rx="75" ry="92" ${S}/>`,
+    `<rect x="190" y="138" width="20" height="48" rx="6" ${S}/>`,
+    `<path d="M210,162 Q250,138 268,165 Q240,178 210,162 Z" ${S}/>`,
+    `<path d="M212,148 Q238,118 262,132" ${N}/>`
+  ]},
+  { name: "Snow Buddy", shapes: [
+    `<circle cx="200" cy="300" r="72" ${S}/>`,
+    `<circle cx="200" cy="195" r="52" ${S}/>`,
+    `<circle cx="200" cy="112" r="38" ${S}/>`,
+    `<rect x="145" y="80" width="110" height="12" rx="4" ${S}/>`,
+    `<rect x="168" y="28" width="64" height="52" ${S}/>`,
+    `<polygon points="200,108 248,120 200,132" ${S}/>`,
+    `<circle cx="186" cy="100" r="6" ${S}/>`,
+    `<circle cx="214" cy="100" r="6" ${S}/>`,
+    `<circle cx="200" cy="182" r="8" ${S}/>`,
+    `<circle cx="200" cy="212" r="8" ${S}/>`,
+    `<path d="M150,200 L90,163 M250,200 L310,163" ${N}/>`
+  ]},
+  { name: "Royal Crown", shapes: [
+    `<polygon points="65,312 65,150 125,235 200,108 275,235 335,150 335,312" ${S}/>`,
+    `<rect x="65" y="312" width="270" height="55" rx="8" ${S}/>`,
+    `<circle cx="110" cy="339" r="15" ${S}/>`,
+    `<circle cx="200" cy="339" r="15" ${S}/>`,
+    `<circle cx="290" cy="339" r="15" ${S}/>`,
+    `<circle cx="125" cy="205" r="12" ${S}/>`,
+    `<circle cx="200" cy="80" r="14" ${S}/>`,
+    `<circle cx="275" cy="205" r="12" ${S}/>`,
+    `<circle cx="65" cy="122" r="12" ${S}/>`,
+    `<circle cx="335" cy="122" r="12" ${S}/>`
+  ]},
+  { name: "Castle Keep", shapes: [
+    `<rect x="140" y="215" width="120" height="150" ${S}/>`,
+    `<rect x="75" y="150" width="65" height="215" ${S}/>`,
+    `<rect x="260" y="150" width="65" height="215" ${S}/>`,
+    `<polygon points="62,150 107,68 152,150" ${S}/>`,
+    `<polygon points="248,150 292,68 338,150" ${S}/>`,
+    `<path d="M170,365 L170,300 Q200,260 230,300 L230,365 Z" ${S}/>`,
+    `<rect x="93" y="200" width="28" height="38" ${S}/>`,
+    `<rect x="279" y="200" width="28" height="38" ${S}/>`,
+    `<polygon points="107,68 107,32 142,48" ${S}/>`,
+    `<polygon points="292,68 292,32 327,48" ${S}/>`,
+    `<ellipse cx="55" cy="55" rx="40" ry="16" ${S}/>`,
+    `<ellipse cx="345" cy="50" rx="38" ry="15" ${S}/>`
+  ]}
+];
+
+const COLORS = [
+  "#e74c3c", "#e67e22", "#f9ca24", "#2ecc71", "#10ac84", "#54a0ff",
+  "#5f27cd", "#e84393", "#fd79a8", "#a0522d", "#2d3436", "#ffffff"
+];
+const COLOR_NAMES = ["Red","Orange","Yellow","Green","Teal","Blue","Purple","Magenta","Pink","Brown","Black","Eraser"];
+
+let current = 0;
+let currentColor = COLORS[0];
+let fills = JSON.parse(localStorage.getItem("cb-fills") || "{}");
+
+const art = document.getElementById("art");
+const paletteEl = document.getElementById("palette");
+const dotsEl = document.getElementById("dots");
+const label = document.getElementById("pageLabel");
+
+// build palette
+COLORS.forEach((c, i) => {
+  const b = document.createElement("button");
+  b.className = "swatch";
+  b.title = COLOR_NAMES[i];
+  b.setAttribute("aria-label", COLOR_NAMES[i]);
+  if (c === "#ffffff") { b.textContent = "🧽"; b.style.border = "4px solid #b2bec3"; }
+  else b.style.background = c;
+  b.addEventListener("click", () => {
+    currentColor = c;
+    document.querySelectorAll(".swatch").forEach(s => s.classList.remove("selected"));
+    b.classList.add("selected");
+  });
+  paletteEl.appendChild(b);
+});
+paletteEl.firstChild.classList.add("selected");
+
+// build dots
+PAGES.forEach((_, i) => {
+  const d = document.createElement("button");
+  d.className = "dot";
+  d.setAttribute("aria-label", "Page " + (i + 1));
+  d.addEventListener("click", () => showPage(i));
+  dotsEl.appendChild(d);
+});
+
+// tap to fill (event delegation)
+art.addEventListener("click", e => {
+  const t = e.target.closest(".region");
+  if (!t) return;
+  t.setAttribute("fill", currentColor);
+  saveFills();
+});
+
+function saveFills() {
+  const regions = [...art.querySelectorAll(".region")];
+  fills[current] = regions.map(r => r.getAttribute("fill"));
+  localStorage.setItem("cb-fills", JSON.stringify(fills));
+}
+
+function showPage(i) {
+  current = i;
+  const page = PAGES[i];
+  art.innerHTML = page.shapes.join("");
+  // restore saved colors
+  const saved = fills[i];
+  if (saved) {
+    art.querySelectorAll(".region").forEach((r, idx) => {
+      if (saved[idx] && saved[idx] !== "#fff") r.setAttribute("fill", saved[idx]);
+    });
+  }
+  label.textContent = page.name + "  —  Page " + (i + 1) + " of " + PAGES.length;
+  document.querySelectorAll(".dot").forEach((d, idx) => d.classList.toggle("active", idx === i));
+}
+
+document.getElementById("nextBtn").addEventListener("click", () => showPage((current + 1) % PAGES.length));
+document.getElementById("prevBtn").addEventListener("click", () => showPage((current - 1 + PAGES.length) % PAGES.length));
+document.getElementById("resetBtn").addEventListener("click", () => {
+  if (confirm("Clear this page and start over?")) {
+    art.querySelectorAll(".region").forEach(r => r.setAttribute("fill", "#fff"));
+    delete fills[current];
+    localStorage.setItem("cb-fills", JSON.stringify(fills));
+  }
+});
+
+document.getElementById("saveBtn").addEventListener("click", () => {
+  const clone = art.cloneNode(true);
+  clone.setAttribute("width", 800);
+  clone.setAttribute("height", 800);
+  const svgStr = new XMLSerializer().serializeToString(clone);
+  const blob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 800; canvas.height = 800;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, 800, 800);
+    ctx.drawImage(img, 0, 0, 800, 800);
+    URL.revokeObjectURL(url);
+    const a = document.createElement("a");
+    a.download = "coloring-" + PAGES[current].name.replace(/\W+/g, "-") + ".png";
+    a.href = canvas.toDataURL("image/png");
+    a.click();
+  };
+  img.src = url;
+});
+
+showPage(0);
+</script>
+</body>
+</html>
