@@ -42,6 +42,7 @@
     padding: 4px 12px; min-height: 0; overflow: hidden; /* nothing can paint over the header */
   }
   #card {
+    position: relative;
     background: #fff; border-radius: 24px; box-shadow: 0 6px 20px rgba(0,0,0,.12);
     /* Size from available space, not screen width: height fills the row,
        aspect-ratio makes it square, max-width caps it on wide screens. */
@@ -58,9 +59,8 @@
     #controls { padding-top: 2px; }
     #dots { margin-top: 4px; }
   }
-  svg { width: 100%; height: 100%; display: block; }
-  .region { cursor: pointer; transition: fill .15s; }
-  .region:active { opacity: .8; }
+  svg { width: 100%; height: 100%; display: block; pointer-events: none; }
+  #paint { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; border-radius: 24px; cursor: crosshair; }
   #controls { padding: 6px 12px 10px; padding-bottom: calc(10px + env(safe-area-inset-bottom, 10px)); flex-shrink: 0; }
   #palette {
     display: grid; grid-template-columns: repeat(6, 1fr);
@@ -104,7 +104,7 @@
   <div id="pageLabel"></div>
 </header>
 
-<div id="artWrap"><div id="card"><svg id="art" viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg"></svg></div></div>
+<div id="artWrap"><div id="card"><canvas id="paint"></canvas><svg id="art" viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg"></svg></div></div>
 
 <div id="controls">
   <div id="palette"></div>
@@ -360,11 +360,20 @@ const COLORS = [
 ];
 const COLOR_NAMES = ["Red","Orange","Yellow","Green","Teal","Blue","Purple","Magenta","Pink","Brown","Black","Eraser"];
 
+const art = document.getElementById("art");
+const paintCanvas = document.getElementById("paint");
+const pctx = paintCanvas.getContext("2d");
+const SIZE = 800; // internal resolution: 400 viewBox units × 2 for crisp lines
+paintCanvas.width = SIZE; paintCanvas.height = SIZE;
+pctx.setTransform(2, 0, 0, 2, 0, 0); // all drawing happens in 400×400 space
+
+localStorage.removeItem("cb-fills"); // clean up legacy tap-fill data
+
 let current = 0;
 let currentColor = COLORS[0];
-let fills = JSON.parse(localStorage.getItem("cb-fills") || "{}");
+let pagePaths = [];     // Path2D per shape, for hit-testing
+let pageFillable = [];  // parallel booleans
 
-const art = document.getElementById("art");
 const paletteEl = document.getElementById("palette");
 const dotsEl = document.getElementById("dots");
 const label = document.getElementById("pageLabel");
@@ -395,30 +404,160 @@ PAGES.forEach((_, i) => {
   dotsEl.appendChild(d);
 });
 
-// tap to fill (event delegation)
-art.addEventListener("click", e => {
-  const t = e.target.closest(".region");
-  if (!t) return;
-  t.setAttribute("fill", currentColor);
-  saveFills();
+// --- Geometry: turn rendered SVG shapes into Path2D for hit-testing ---
+function pathFromElement(el) {
+  const tag = el.tagName.toLowerCase();
+  if (tag === "path") {
+    return new Path2D(el.getAttribute("d") || "");
+  }
+  if (tag === "circle") {
+    const cx = +el.getAttribute("cx"), cy = +el.getAttribute("cy"), r = +el.getAttribute("r");
+    return new Path2D(`M ${cx - r} ${cy} A ${r} ${r} 0 1 0 ${cx + r} ${cy} A ${r} ${r} 0 1 0 ${cx - r} ${cy} Z`);
+  }
+  if (tag === "ellipse") {
+    const cx = +el.getAttribute("cx"), cy = +el.getAttribute("cy");
+    const rx = +el.getAttribute("rx"), ry = +el.getAttribute("ry");
+    let deg = 0;
+    const tr = el.getAttribute("transform");
+    if (tr) { const m = tr.match(/rotate\(\s*(-?[\d.]+)/); if (m) deg = +m[1]; }
+    const rad = deg * Math.PI / 180;
+    const sx = cx + rx * Math.cos(rad), sy = cy + rx * Math.sin(rad);
+    const ex = cx - rx * Math.cos(rad), ey = cy - rx * Math.sin(rad);
+    return new Path2D(`M ${sx} ${sy} A ${rx} ${ry} ${deg} 1 0 ${ex} ${ey} A ${rx} ${ry} ${deg} 1 0 ${sx} ${sy} Z`);
+  }
+  if (tag === "rect") {
+    const x = +el.getAttribute("x"), y = +el.getAttribute("y");
+    const w = +el.getAttribute("width"), h = +el.getAttribute("height");
+    const c = Math.min(+el.getAttribute("rx") || 0, w / 2, h / 2);
+    if (!c) return new Path2D(`M ${x} ${y} L ${x + w} ${y} L ${x + w} ${y + h} L ${x} ${y + h} Z`);
+    return new Path2D(
+      `M ${x + c} ${y} L ${x + w - c} ${y} A ${c} ${c} 0 0 1 ${x + w} ${y + c}` +
+      ` L ${x + w} ${y + h - c} A ${c} ${c} 0 0 1 ${x + w - c} ${y + h}` +
+      ` L ${x + c} ${y + h} A ${c} ${c} 0 0 1 ${x} ${y + h - c}` +
+      ` L ${x} ${y + c} A ${c} ${c} 0 0 1 ${x + c} ${y} Z`);
+  }
+  if (tag === "polygon") {
+    const nums = (el.getAttribute("points") || "").trim().split(/[\s,]+/).map(Number);
+    let d = "";
+    for (let i = 0; i + 1 < nums.length; i += 2) {
+      d += (i === 0 ? `M ${nums[0]} ${nums[1]}` : ` L ${nums[i]} ${nums[i + 1]}`);
+    }
+    return new Path2D(d ? d + " Z" : "");
+  }
+  return null;
+}
+
+// --- Painting engine: drag to color, strokes clipped inside shape outlines ---
+const BRUSH = 30; // crayon width in 400-space units
+let painting = false, lastPt = null, curRegion = -1;
+
+function toCanvas(e) {
+  const r = paintCanvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * (SIZE / r.width), y: (e.clientY - r.top) * (SIZE / r.height) };
+}
+
+function fillableIndexAt(pt) {
+  for (let i = pagePaths.length - 1; i >= 0; i--) {
+    if (pageFillable[i] && pctx.isPointInPath(pagePaths[i], pt.x, pt.y)) return i;
+  }
+  return -1;
+}
+
+function applyStrokeStyle() {
+  // translucent passes build up like real wax; the eraser covers fully
+  pctx.globalAlpha = currentColor === "#ffffff" ? 1 : 0.65;
+  pctx.strokeStyle = currentColor;
+  pctx.fillStyle = currentColor;
+  pctx.lineWidth = BRUSH + (Math.random() * 6 - 3); // slight jitter = crayon feel
+  pctx.lineCap = "round"; pctx.lineJoin = "round";
+}
+
+function paintDot(pt) {
+  if (curRegion < 0) return;
+  pctx.save();
+  pctx.clip(pagePaths[curRegion]);
+  applyStrokeStyle();
+  pctx.beginPath();
+  pctx.arc(pt.x, pt.y, pctx.lineWidth / 2, 0, Math.PI * 2);
+  pctx.fill();
+  pctx.restore();
+}
+
+function paintSegment(from, to) {
+  if (curRegion < 0) return;
+  pctx.save();
+  pctx.clip(pagePaths[curRegion]);
+  applyStrokeStyle();
+  pctx.beginPath();
+  pctx.moveTo(from.x, from.y);
+  pctx.lineTo(to.x, to.y);
+  pctx.stroke();
+  pctx.restore();
+}
+
+paintCanvas.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  paintCanvas.setPointerCapture(e.pointerId);
+  painting = true;
+  const pt = toCanvas(e);
+  lastPt = pt;
+  curRegion = fillableIndexAt(pt);
+  paintDot(pt);
 });
 
-function saveFills() {
-  const regions = [...art.querySelectorAll(".region")];
-  fills[current] = regions.map(r => r.getAttribute("fill"));
-  localStorage.setItem("cb-fills", JSON.stringify(fills));
+paintCanvas.addEventListener("pointermove", e => {
+  if (!painting) return;
+  e.preventDefault();
+  const pt = toCanvas(e);
+  curRegion = fillableIndexAt(pt);
+  if (lastPt) paintSegment(lastPt, pt);
+  lastPt = pt;
+});
+
+function endStroke() {
+  if (!painting) return;
+  painting = false; lastPt = null; curRegion = -1;
+  saveSnapshot();
+}
+paintCanvas.addEventListener("pointerup", endStroke);
+paintCanvas.addEventListener("pointercancel", endStroke);
+
+// --- Persistence: store each page's painted canvas ---
+const paintKey = i => "cb-paint-" + i;
+function saveSnapshot() {
+  try {
+    const t = document.createElement("canvas");
+    t.width = t.height = 500;
+    t.getContext("2d").drawImage(paintCanvas, 0, 0, 500, 500);
+    localStorage.setItem(paintKey(current), t.toDataURL("image/png"));
+  } catch (err) { /* storage full: keep painting in memory for this session */ }
+}
+
+function clearCanvas() {
+  pctx.save();
+  pctx.setTransform(1, 0, 0, 1, 0, 0);
+  pctx.fillStyle = "#fff";
+  pctx.fillRect(0, 0, SIZE, SIZE);
+  pctx.restore();
 }
 
 function showPage(i) {
   current = i;
   const page = PAGES[i];
   art.innerHTML = page.shapes.join("");
-  // restore saved colors
-  const saved = fills[i];
+  // build hit-test geometry for the new page
+  pagePaths = []; pageFillable = [];
+  art.querySelectorAll("*").forEach(el => {
+    const p = pathFromElement(el);
+    if (p) { pagePaths.push(p); pageFillable.push(el.getAttribute("fill") === "#fff"); }
+  });
+  clearCanvas();
+  // restore saved artwork for this page
+  const saved = localStorage.getItem(paintKey(i));
   if (saved) {
-    art.querySelectorAll(".region").forEach((r, idx) => {
-      if (saved[idx] && saved[idx] !== "#fff") r.setAttribute("fill", saved[idx]);
-    });
+    const img = new Image();
+    img.onload = () => { if (current === i) pctx.drawImage(img, 0, 0, 400, 400); };
+    img.src = saved;
   }
   label.textContent = page.name + "  —  Page " + (i + 1) + " of " + PAGES.length;
   document.querySelectorAll(".dot").forEach((d, idx) => d.classList.toggle("active", idx === i));
@@ -428,9 +567,8 @@ document.getElementById("nextBtn").addEventListener("click", () => showPage((cur
 document.getElementById("prevBtn").addEventListener("click", () => showPage((current - 1 + PAGES.length) % PAGES.length));
 document.getElementById("resetBtn").addEventListener("click", () => {
   if (confirm("Clear this page and start over?")) {
-    art.querySelectorAll(".region").forEach(r => r.setAttribute("fill", "#fff"));
-    delete fills[current];
-    localStorage.setItem("cb-fills", JSON.stringify(fills));
+    clearCanvas();
+    localStorage.removeItem(paintKey(current));
   }
 });
 
@@ -438,6 +576,7 @@ document.getElementById("saveBtn").addEventListener("click", () => {
   const clone = art.cloneNode(true);
   clone.setAttribute("width", 800);
   clone.setAttribute("height", 800);
+  clone.querySelectorAll('[fill="#fff"]').forEach(el => el.setAttribute("fill", "none"));
   const svgStr = new XMLSerializer().serializeToString(clone);
   const blob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -448,7 +587,8 @@ document.getElementById("saveBtn").addEventListener("click", () => {
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, 800, 800);
-    ctx.drawImage(img, 0, 0, 800, 800);
+    ctx.drawImage(paintCanvas, 0, 0, 800, 800); // the painted artwork
+    ctx.drawImage(img, 0, 0, 800, 800);          // black outlines on top
     URL.revokeObjectURL(url);
     const a = document.createElement("a");
     a.download = "coloring-" + PAGES[current].name.replace(/\W+/g, "-") + ".png";
