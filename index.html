@@ -59,8 +59,9 @@
     #controls { padding-top: 2px; }
     #dots { margin-top: 4px; }
   }
-  svg { width: 100%; height: 100%; display: block; pointer-events: none; }
   #paint { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; border-radius: 24px; cursor: crosshair; }
+  /* line art must be positioned too, or the canvas paints over it */
+  #art { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
   #controls { padding: 6px 12px 10px; padding-bottom: calc(10px + env(safe-area-inset-bottom, 10px)); flex-shrink: 0; }
   #palette {
     display: grid; grid-template-columns: repeat(6, 1fr);
