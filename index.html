@@ -39,13 +39,24 @@
   }
   #artWrap {
     flex: 1; display: flex; align-items: center; justify-content: center;
-    padding: 4px 12px; min-height: 0;
+    padding: 4px 12px; min-height: 0; overflow: hidden; /* nothing can paint over the header */
   }
   #card {
     background: #fff; border-radius: 24px; box-shadow: 0 6px 20px rgba(0,0,0,.12);
-    width: min(92vw, 58vh); height: min(92vw, 58vh);
-    width: min(92vw, 58dvh); height: min(92vw, 58dvh);
+    /* Size from available space, not screen width: height fills the row,
+       aspect-ratio makes it square, max-width caps it on wide screens. */
+    height: 100%; max-width: 100%; aspect-ratio: 1 / 1;
     display: flex; align-items: center; justify-content: center;
+  }
+  /* Compact controls on short screens (iPhone SE etc.) so the title stays visible */
+  @media (max-height: 680px) {
+    header h1 { font-size: 21px; }
+    #pageLabel { font-size: 15px; }
+    .bigBtn { font-size: 16px; min-height: 48px; padding: 10px 4px; }
+    #palette { gap: 6px; margin-bottom: 6px; }
+    .swatch { border-width: 3px; font-size: 16px; }
+    #controls { padding-top: 2px; }
+    #dots { margin-top: 4px; }
   }
   svg { width: 100%; height: 100%; display: block; }
   .region { cursor: pointer; transition: fill .15s; }
@@ -56,7 +67,8 @@
     gap: 10px; max-width: 520px; margin: 0 auto 10px;
   }
   .swatch {
-    aspect-ratio: 1; border-radius: 50%; border: 4px solid #fff;
+    aspect-ratio: 1; max-width: 64px; margin: 0 auto; width: 100%;
+    border-radius: 50%; border: 4px solid #fff;
     box-shadow: 0 3px 8px rgba(0,0,0,.18); cursor: pointer;
     font-size: 22px; display: flex; align-items: center; justify-content: center;
     background: #fff; transition: transform .1s;
