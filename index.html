@@ -2,9 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="My Coloring Book">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Coloring Book">
+<meta name="theme-color" content="#6C5CE7">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="manifest" href="manifest.webmanifest">
 <title>My Coloring Book</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -16,7 +21,7 @@
     touch-action: manipulation;
   }
   header {
-    text-align: center; padding: 10px 12px 4px;
+    text-align: center; padding: calc(10px + env(safe-area-inset-top)) 12px 4px;
   }
   header h1 {
     margin: 0; font-size: 26px; color: #6c5ce7;
@@ -433,6 +438,11 @@ document.getElementById("saveBtn").addEventListener("click", () => {
 });
 
 showPage(0);
+
+// Offline support: cache the app so it works with no internet.
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));
+}
 </script>
 </body>
 </html>
