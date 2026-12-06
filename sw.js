@@ -1,6 +1,6 @@
 // sw.js — offline support for the coloring book.
 // Caches the app shell on first visit so it keeps working with no internet.
-const CACHE = 'coloring-v6';
+const CACHE = 'coloring-v7';
 const ASSETS = [
   './',
   './index.html',
