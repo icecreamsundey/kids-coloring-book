@@ -365,8 +365,20 @@ const art = document.getElementById("art");
 const paintCanvas = document.getElementById("paint");
 const pctx = paintCanvas.getContext("2d");
 const SIZE = 800; // internal resolution: 400 viewBox units × 2 for crisp lines
+const SCALE = SIZE / 400; // page geometry is authored in 400×400 space
 paintCanvas.width = SIZE; paintCanvas.height = SIZE;
-pctx.setTransform(2, 0, 0, 2, 0, 0); // all drawing happens in 400×400 space
+
+// Scale a path from 400-space into bitmap space exactly once. Hit-testing
+// (isPointInPath) and drawing then share one coordinate system with an
+// identity transform — no transform ambiguity on any browser.
+function scalePath(p) {
+  if (typeof DOMMatrix !== "undefined") {
+    const out = new Path2D();
+    out.addPath(p, new DOMMatrix([SCALE, 0, 0, SCALE, 0, 0]));
+    return out;
+  }
+  return p; // very old browsers: keep 400-space (rare fallback)
+}
 
 localStorage.removeItem("cb-fills"); // clean up legacy tap-fill data
 
@@ -469,7 +481,7 @@ function applyStrokeStyle() {
   pctx.globalAlpha = currentColor === "#ffffff" ? 1 : 0.65;
   pctx.strokeStyle = currentColor;
   pctx.fillStyle = currentColor;
-  pctx.lineWidth = BRUSH + (Math.random() * 6 - 3); // slight jitter = crayon feel
+  pctx.lineWidth = (BRUSH + (Math.random() * 6 - 3)) * SCALE; // slight jitter = crayon feel
   pctx.lineCap = "round"; pctx.lineJoin = "round";
 }
 
@@ -535,11 +547,8 @@ function saveSnapshot() {
 }
 
 function clearCanvas() {
-  pctx.save();
-  pctx.setTransform(1, 0, 0, 1, 0, 0);
   pctx.fillStyle = "#fff";
   pctx.fillRect(0, 0, SIZE, SIZE);
-  pctx.restore();
 }
 
 function showPage(i) {
@@ -550,14 +559,14 @@ function showPage(i) {
   pagePaths = []; pageFillable = [];
   art.querySelectorAll("*").forEach(el => {
     const p = pathFromElement(el);
-    if (p) { pagePaths.push(p); pageFillable.push(el.hasAttribute("data-fillable")); }
+    if (p) { pagePaths.push(scalePath(p)); pageFillable.push(el.hasAttribute("data-fillable")); }
   });
   clearCanvas();
   // restore saved artwork for this page
   const saved = localStorage.getItem(paintKey(i));
   if (saved) {
     const img = new Image();
-    img.onload = () => { if (current === i) pctx.drawImage(img, 0, 0, 400, 400); };
+    img.onload = () => { if (current === i) pctx.drawImage(img, 0, 0, SIZE, SIZE); };
     img.src = saved;
   }
   label.textContent = page.name + "  —  Page " + (i + 1) + " of " + PAGES.length;
